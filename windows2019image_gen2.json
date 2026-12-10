@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "13839355063220332143"
+      "templateHash": "16357058662929872833"
     }
   },
   "parameters": {
@@ -48,6 +48,14 @@
     "AzureComputingGallery": {
       "type": "string",
       "defaultValue": "sig_windows_jpimages"
+    },
+    "sourceImageVersion": {
+      "type": "string",
+      "defaultValue": "latest"
+    },
+    "excludeFromLatest": {
+      "type": "bool",
+      "defaultValue": false
     },
     "date": {
       "type": "string",
@@ -97,7 +105,7 @@
             "type": "PowerShell",
             "runElevated": true,
             "scriptUri": "https://raw.githubusercontent.com/kkamegawa/windowsjpimagebuilder/main/images/common/Install-PowerShellCore-GitHub.ps1",
-            "sha256Checksum": "086398856bb52c2b8ac6c03d63d0946af19762467b27f97df28599b94e72825a"
+            "sha256Checksum": "7cabd5bcc4fd724a569977a48250198e038c5b63303a219ff48e6210455745cd"
           },
           {
             "type": "PowerShell",
@@ -114,7 +122,7 @@
           },
           {
             "type": "WindowsRestart",
-            "restartTimeout": "10m"
+            "restartTimeout": "30m"
           },
           {
             "type": "PowerShell",
@@ -125,7 +133,7 @@
           },
           {
             "type": "WindowsRestart",
-            "restartTimeout": "10m"
+            "restartTimeout": "30m"
           },
           {
             "type": "PowerShell",
@@ -178,6 +186,7 @@
             "type": "SharedImage",
             "galleryImageId": "[variables('galleyImageVersion')]",
             "runOutputName": "winclient01",
+            "excludeFromLatest": "[parameters('excludeFromLatest')]",
             "artifactTags": {
               "source": "azureVmImageBuilder",
               "baseosimg": "windows2019"
@@ -192,7 +201,7 @@
           "publisher": "MicrosoftWindowsServer",
           "offer": "WindowsServer",
           "sku": "2019-datacenter-gensecond",
-          "version": "latest"
+          "version": "[parameters('sourceImageVersion')]"
         },
         "validate": {
           "continueDistributeOnFailure": false,
