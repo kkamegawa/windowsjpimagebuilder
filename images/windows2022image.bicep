@@ -9,7 +9,15 @@ param sharedImageRegion string = location
 param gallaryImageName string = 'sig${resourceGroup().name}ws2022'
 param imageTemplateName string = 'imageTemplate${resourceGroup().name}ws2022'
 param AzureComputingGallery string = 'sig_windows_jpimages'
- 
+// Platform image version to build from. The pipeline passes an image older than the newest
+// cumulative update: the language pack and FODs come from RTM media, and Windows Update never
+// offers an installed cumulative update again, so the WindowsUpdate step must always have a
+// newer one to install after them. 'latest' leaves the language components unserviced whenever
+// the Marketplace image already carries the newest cumulative update.
+param sourceImageVersion string = 'latest'
+// Test-only: keep the gallery image version this build publishes out of 'latest'.
+param excludeFromLatest bool = false
+
 var imageFolder = 'c:\\images'
 
 resource aibManagedID 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-07-31-preview' existing = {
@@ -128,6 +136,7 @@ resource ws2022ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2024
         type: 'SharedImage'
         galleryImageId: galleyImageVersion
         runOutputName: 'winclient01'
+        excludeFromLatest: excludeFromLatest
         artifactTags: {
             source: 'azureVmImageBuilder'
             baseosimg: 'windows2022'
@@ -146,7 +155,7 @@ resource ws2022ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2024
       // the WindowsUpdate customizer until the build times out. A custom gallery image gains
       // little from the hotpatch SKU anyway.
       sku: '2022-datacenter-azure-edition'
-      version: 'latest'
+      version: sourceImageVersion
     }
     validate: {
       continueDistributeOnFailure: false
