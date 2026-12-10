@@ -141,7 +141,11 @@ resource ws2022ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2024
       type: 'PlatformImage'
       publisher: 'MicrosoftWindowsServer'
       offer: 'WindowsServer'
-      sku: '2022-datacenter-azure-edition-hotpatch'
+      // Do not use the -hotpatch SKU. The build VM is not enrolled in hotpatch, so in hotpatch
+      // months it is offered the full cumulative update, whose download fails and is retried by
+      // the WindowsUpdate customizer until the build times out. A custom gallery image gains
+      // little from the hotpatch SKU anyway.
+      sku: '2022-datacenter-azure-edition'
       version: 'latest'
     }
     validate: {
