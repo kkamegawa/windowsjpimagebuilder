@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "1886678144590076766"
+      "templateHash": "11299640179155865751"
     }
   },
   "parameters": {
@@ -48,6 +48,14 @@
     "AzureComputingGallery": {
       "type": "string",
       "defaultValue": "sig_windows_jpimages"
+    },
+    "sourceImageVersion": {
+      "type": "string",
+      "defaultValue": "latest"
+    },
+    "excludeFromLatest": {
+      "type": "bool",
+      "defaultValue": false
     },
     "date": {
       "type": "string",
@@ -159,6 +167,7 @@
             "type": "SharedImage",
             "galleryImageId": "[variables('galleyImageVersion')]",
             "runOutputName": "winclient01",
+            "excludeFromLatest": "[parameters('excludeFromLatest')]",
             "artifactTags": {
               "source": "azureVmImageBuilder",
               "baseosimg": "windows2022"
@@ -173,7 +182,7 @@
           "publisher": "MicrosoftWindowsServer",
           "offer": "WindowsServer",
           "sku": "2022-datacenter-azure-edition",
-          "version": "latest"
+          "version": "[parameters('sourceImageVersion')]"
         },
         "validate": {
           "continueDistributeOnFailure": false,
