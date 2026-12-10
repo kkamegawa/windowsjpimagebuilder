@@ -219,20 +219,22 @@ try {
     $languageInstallTime = [datetime]$language.InstallTime
     Write-Host ("Newest Japanese language package: {0} (InstallTime: {1:o})" -f $language.PackageName, $languageInstallTime)
 
-    $kb = Get-LcuKbNumber -PackageName $lcu.PackageName
-    Write-Host "LCU KB: KB$kb"
-
     $forced = Test-Path -LiteralPath $ForceFlagPath -PathType Leaf
     if ($forced) {
         Write-Host "Force flag $ForceFlagPath found; reapplying the LCU regardless of install times"
     }
     elseif ($lcuInstallTime -lt $languageInstallTime) {
-        Write-Host "LCU KB$kb was installed before the language packages; reapplying it"
+        Write-Host "The LCU was installed before the language packages; reapplying it"
     }
     else {
-        Write-Host "LCU KB$kb installed after the language packages; nothing to do"
+        Write-Host "The LCU was installed after the language packages; nothing to do"
         exit 0
     }
+
+    # Resolve the KB only on the reapply path, so a lookup problem cannot fail a build that
+    # has nothing to do.
+    $kb = Get-LcuKbNumber -PackageName $lcu.PackageName
+    Write-Host "LCU KB: KB$kb"
 
     # NoAutoUpdate=1 set by Initialize-VM.ps1 does not block explicit WUA API calls.
     $session = New-Object -ComObject Microsoft.Update.Session
