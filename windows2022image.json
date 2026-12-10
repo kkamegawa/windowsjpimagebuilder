@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "15215865055422359913"
+      "templateHash": "11716783833628868871"
     }
   },
   "parameters": {
@@ -172,7 +172,7 @@
           "type": "PlatformImage",
           "publisher": "MicrosoftWindowsServer",
           "offer": "WindowsServer",
-          "sku": "2022-datacenter-azure-edition-hotpatch",
+          "sku": "2022-datacenter-azure-edition",
           "version": "latest"
         },
         "validate": {
