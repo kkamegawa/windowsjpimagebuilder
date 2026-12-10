@@ -73,6 +73,10 @@ jobs:
         az image builder delete --resource-group $resourceGroup --name $templateName
         if ($LASTEXITCODE -ne 0) { throw "Failed to delete image template '$templateName'." }
         Write-Host "Image template deleted successfully."
+  # Pin the base image to the newest platform image released before the first day of the
+  # previous month (UTC). That base is older than the newest cumulative update, so the
+  # WindowsUpdate customizer installs a cumulative update after the Japanese language
+  # components and services them (issue #28).
   - task: AzureCLI@2
     displayName: 'Build Windows Server 2022 Image Template'
     inputs:
@@ -80,7 +84,60 @@ jobs:
       scriptType: pscore
       scriptLocation: 'inlineScript'
       inlineScript: |
-        az deployment group create --resource-group communitypublic --template-file $(build.SourcesDirectory)/images/windows2022image.bicep --parameters aibName=aib-communityimagecreator gallaryImageName=imgws2022jp imageTemplateName=itws2022jpeast AzureComputingGallery=sig_windows_jajp
+        $ErrorActionPreference = 'Stop'
+        $resourceGroup = 'communitypublic'
+        $sku = '2022-datacenter-azure-edition'
+
+        # Versions look like 20348.5773.261025; the third field is the release date (yyMMdd).
+        function Select-SourceImageVersion {
+          param(
+            [Parameter(Mandatory)][string[]]$Versions,
+            [Parameter(Mandatory)][datetime]$Now
+          )
+
+          $cutoff = [datetime]::new($Now.Year, $Now.Month, 1, 0, 0, 0, [DateTimeKind]::Utc).AddMonths(-1)
+          $parsed = foreach ($v in $Versions) {
+            $parts = $v.Split('.')
+            $date = [datetime]::MinValue
+            if ($parts.Count -ne 3 -or $parts[2] -notmatch '^\d{6}$' -or
+                -not [datetime]::TryParseExact($parts[2], 'yyMMdd', [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$date)) {
+              Write-Host "##vso[task.logissue type=warning]Skipping image version with an unexpected format: '$v'"
+              continue
+            }
+            [pscustomobject]@{
+              Version = $v
+              Date    = $date
+              Build   = [version]('{0}.{1}' -f $parts[0], $parts[1])
+            }
+          }
+
+          $sorted = @($parsed | Sort-Object -Property @{ Expression = 'Date'; Descending = $true }, @{ Expression = 'Build'; Descending = $true })
+          $candidate = $sorted | Where-Object { $_.Date -lt $cutoff } | Select-Object -First 1
+
+          Write-Host ('Cutoff date (UTC): {0:yyyy-MM-dd}' -f $cutoff)
+          Write-Host ('Image versions found: {0}' -f $Versions.Count)
+          if ($sorted.Count -gt 0) { Write-Host ('Newest available version: {0}' -f $sorted[0].Version) }
+
+          if (-not $candidate) {
+            throw ('No image version released before {0:yyyy-MM-dd}. Versions found: {1}' -f $cutoff, ($Versions -join ', '))
+          }
+          Write-Host ('Selected source image version: {0}' -f $candidate.Version)
+          return $candidate.Version
+        }
+
+        $location = az group show --name $resourceGroup --query location -o tsv
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($location)) { throw "Failed to get the location of resource group '$resourceGroup'." }
+
+        # --all matches the sku as a substring, so filter on the exact sku as well.
+        $versionsJson = az vm image list --publisher MicrosoftWindowsServer --offer WindowsServer --sku $sku --location $location --all --query "[?sku=='$sku'].version" -o json
+        if ($LASTEXITCODE -ne 0) { throw "Failed to list image versions for sku '$sku' in '$location'." }
+        $versions = @(($versionsJson | Out-String) | ConvertFrom-Json)
+        if ($versions.Count -eq 0) { throw "No image versions found for sku '$sku' in '$location'." }
+
+        $selected = Select-SourceImageVersion -Versions $versions -Now ([datetime]::UtcNow)
+
+        az deployment group create --resource-group $resourceGroup --template-file $(build.SourcesDirectory)/images/windows2022image.bicep --parameters aibName=aib-communityimagecreator gallaryImageName=imgws2022jp imageTemplateName=itws2022jpeast AzureComputingGallery=sig_windows_jajp sourceImageVersion=$selected
+        if ($LASTEXITCODE -ne 0) { throw "Failed to deploy the Windows Server 2022 image template." }
   - task: AzureCLI@2
     condition: succeeded()
     displayName: 'create Azure Windows Server 2022 Image'
