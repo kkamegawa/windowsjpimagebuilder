@@ -129,11 +129,19 @@ resource ws2022ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2024
         type: 'PowerShell'
         runElevated: true
         scriptUri: '${scriptBaseUri}/images/common/Update-LcuAfterLanguage.ps1'
-        sha256Checksum: '0d5933776c5c0da2c303b12fa4a077f594d6fbb9d640e905bff5989e233c3325'
+        sha256Checksum: 'c0a080ac4ed5c7eec71ed418127aef0b954d4ae007a8344f9b173530f953ba98'
       }
       {
         type: 'WindowsRestart'
         restartTimeout: '40m'
+      }
+      {
+        name: 'ReportLcuState'
+        type: 'PowerShell'
+        runElevated: true
+        inline: [
+          'Get-WindowsPackage -Online | Where-Object { $_.PackageName -like \'Package_for_RollupFix*\' } | ForEach-Object { Write-Host (\'{0} {1} {2:o}\' -f $_.PackageName, $_.PackageState, $_.InstallTime) }'
+        ]
       }
       {
         name: 'FinalizeVM'
