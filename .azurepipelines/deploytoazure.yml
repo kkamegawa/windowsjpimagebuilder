@@ -6,6 +6,11 @@
 trigger:
 - none
 
+# Without this, Azure Pipelines runs a validation build for every GitHub pull request.
+# This pipeline deletes and redeploys the shared image templates and publishes gallery
+# images, so a pull request must never start it.
+pr: none
+
 schedules:
 - cron: "0 16 8-16 * 2"
   displayName: Weekly build schedule - Second Tuesday of each month at 9 AM PT
