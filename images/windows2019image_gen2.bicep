@@ -9,7 +9,15 @@ param sharedImageRegion string = location
 param gallaryImageName string = 'sig${resourceGroup().name}ws2019'
 param imageTemplateName string = 'imageTemplate${resourceGroup().name}ws2019'
 param AzureComputingGallery string = 'sig_windows_jpimages'
- 
+// Platform image version to build from. The pipeline passes an image older than the newest
+// cumulative update: Windows Update never offers an installed cumulative update again, so the
+// WindowsUpdate step must always have a newer one to install after the language pack and
+// language Features on Demand. 'latest' leaves them unserviced whenever the Marketplace image
+// already carries the newest cumulative update.
+param sourceImageVersion string = 'latest'
+// Test-only: keep the gallery image version this build publishes out of 'latest'.
+param excludeFromLatest bool = false
+
 var imageFolder = 'c:\\images'
 
 resource aibManagedID 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-07-31-preview' existing = {
@@ -61,7 +69,7 @@ resource ws2019ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2022
         type: 'PowerShell'
         runElevated: true
         scriptUri: 'https://raw.githubusercontent.com/kkamegawa/windowsjpimagebuilder/main/images/common/Install-PowerShellCore-GitHub.ps1'
-        sha256Checksum: '086398856bb52c2b8ac6c03d63d0946af19762467b27f97df28599b94e72825a'
+        sha256Checksum: '7cabd5bcc4fd724a569977a48250198e038c5b63303a219ff48e6210455745cd'
       }
       {
         type: 'PowerShell'
@@ -77,8 +85,10 @@ resource ws2019ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2022
         runElevated: true
       }
       {
+        // Servicing the language pack and the language Features on Demand finishes during this
+        // restart; 10 minutes was not enough.
         type: 'WindowsRestart'
-        restartTimeout: '10m'
+        restartTimeout: '30m'
       }
       {
         type: 'PowerShell'
@@ -88,8 +98,10 @@ resource ws2019ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2022
         runElevated: true
       }
       {
+        // Servicing the language pack and the language Features on Demand finishes during this
+        // restart; 10 minutes was not enough.
         type: 'WindowsRestart'
-        restartTimeout: '10m'
+        restartTimeout: '30m'
       }
       {
         type: 'PowerShell'
@@ -147,6 +159,7 @@ resource ws2019ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2022
         type: 'SharedImage'
         galleryImageId: galleyImageVersion
         runOutputName: 'winclient01'
+        excludeFromLatest: excludeFromLatest
         artifactTags: {
             source: 'azureVmImageBuilder'
             baseosimg: 'windows2019'
@@ -161,7 +174,7 @@ resource ws2019ImageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2022
       publisher: 'MicrosoftWindowsServer'
       offer: 'WindowsServer'
       sku: '2019-datacenter-gensecond'
-      version: 'latest'
+      version: sourceImageVersion
     }
     validate: {
       continueDistributeOnFailure: false
