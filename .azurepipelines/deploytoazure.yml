@@ -86,55 +86,8 @@ jobs:
       inlineScript: |
         $ErrorActionPreference = 'Stop'
         $resourceGroup = 'communitypublic'
-        $sku = '2022-datacenter-azure-edition'
 
-        # Versions look like 20348.5773.261025; the third field is the release date (yyMMdd).
-        function Select-SourceImageVersion {
-          param(
-            [Parameter(Mandatory)][string[]]$Versions,
-            [Parameter(Mandatory)][datetime]$Now
-          )
-
-          $cutoff = [datetime]::new($Now.Year, $Now.Month, 1, 0, 0, 0, [DateTimeKind]::Utc).AddMonths(-1)
-          $parsed = foreach ($v in $Versions) {
-            $parts = $v.Split('.')
-            $date = [datetime]::MinValue
-            if ($parts.Count -ne 3 -or $parts[2] -notmatch '^\d{6}$' -or
-                -not [datetime]::TryParseExact($parts[2], 'yyMMdd', [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$date)) {
-              Write-Host "##vso[task.logissue type=warning]Skipping image version with an unexpected format: '$v'"
-              continue
-            }
-            [pscustomobject]@{
-              Version = $v
-              Date    = $date
-              Build   = [version]('{0}.{1}' -f $parts[0], $parts[1])
-            }
-          }
-
-          $sorted = @($parsed | Sort-Object -Property @{ Expression = 'Date'; Descending = $true }, @{ Expression = 'Build'; Descending = $true })
-          $candidate = $sorted | Where-Object { $_.Date -lt $cutoff } | Select-Object -First 1
-
-          Write-Host ('Cutoff date (UTC): {0:yyyy-MM-dd}' -f $cutoff)
-          Write-Host ('Image versions found: {0}' -f $Versions.Count)
-          if ($sorted.Count -gt 0) { Write-Host ('Newest available version: {0}' -f $sorted[0].Version) }
-
-          if (-not $candidate) {
-            throw ('No image version released before {0:yyyy-MM-dd}. Versions found: {1}' -f $cutoff, ($Versions -join ', '))
-          }
-          Write-Host ('Selected source image version: {0}' -f $candidate.Version)
-          return $candidate.Version
-        }
-
-        $location = az group show --name $resourceGroup --query location -o tsv
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($location)) { throw "Failed to get the location of resource group '$resourceGroup'." }
-
-        # --all matches the sku as a substring, so filter on the exact sku as well.
-        $versionsJson = az vm image list --publisher MicrosoftWindowsServer --offer WindowsServer --sku $sku --location $location --all --query "[?sku=='$sku'].version" -o json
-        if ($LASTEXITCODE -ne 0) { throw "Failed to list image versions for sku '$sku' in '$location'." }
-        $versions = @(($versionsJson | Out-String) | ConvertFrom-Json)
-        if ($versions.Count -eq 0) { throw "No image versions found for sku '$sku' in '$location'." }
-
-        $selected = Select-SourceImageVersion -Versions $versions -Now ([datetime]::UtcNow)
+        $selected = & "$(build.SourcesDirectory)/.azurepipelines/scripts/Get-SourceImageVersion.ps1" -ResourceGroup $resourceGroup -Sku 2022-datacenter-azure-edition
 
         az deployment group create --resource-group $resourceGroup --template-file $(build.SourcesDirectory)/images/windows2022image.bicep --parameters aibName=aib-communityimagecreator gallaryImageName=imgws2022jp imageTemplateName=itws2022jpeast AzureComputingGallery=sig_windows_jajp sourceImageVersion=$selected
         if ($LASTEXITCODE -ne 0) { throw "Failed to deploy the Windows Server 2022 image template." }
@@ -219,3 +172,85 @@ jobs:
       scriptLocation: 'inlineScript'
       inlineScript: |
         az image builder run --resource-group communitypublic --name itws2025jpeast --no-wait
+
+- job: DeployWindows2019Gen2Image
+  displayName: Deploy Windows 2019 gen2 Image to Azure
+  pool:
+    vmImage: 'ubuntu-latest'
+  steps:
+  - task: AzureCLI@2
+    displayName: 'Delete existing Windows Server 2019 gen2 Image Template if exists'
+    inputs:
+      azureSubscription: 'AzureDevOpsEvalations'
+      scriptType: pscore
+      scriptLocation: 'inlineScript'
+      inlineScript: |
+        $ErrorActionPreference = 'Stop'
+        $resourceGroup = 'communitypublic'
+        $templateName = 'itws2019jpgen2east'
+
+        $existing = az image builder show --resource-group $resourceGroup --name $templateName -o json 2>$null
+        if (-not $existing) {
+          Write-Host "No existing image template '$templateName' found."
+          exit 0
+        }
+
+        # A template whose build has not reached a terminal state cannot be deleted. Without
+        # handling that, the delete fails with OperationNotAllowed and the deployment below
+        # then fails with "Update/Upgrade of image templates is currently not supported".
+        $terminalStates = @('Succeeded', 'Failed', 'Canceled', 'PartiallySucceeded')
+        $runState = ($existing | ConvertFrom-Json).lastRunStatus.runState
+
+        if ($runState -eq 'Running') {
+          Write-Host "Image template '$templateName' has a build in progress. Cancelling it..."
+          az image builder cancel --resource-group $resourceGroup --name $templateName
+          if ($LASTEXITCODE -ne 0) { throw "Failed to cancel the running build of '$templateName'." }
+        }
+
+        # Cancellation passes through a transient 'Canceling' state in which a delete is
+        # still rejected, so wait for a terminal state rather than just for 'Running' to
+        # clear. An empty state means the template has never been run.
+        if (-not [string]::IsNullOrWhiteSpace($runState) -and $terminalStates -notcontains $runState) {
+          $deadline = (Get-Date).AddMinutes(15)
+          do {
+            Start-Sleep -Seconds 15
+            $runState = az image builder show --resource-group $resourceGroup --name $templateName --query "lastRunStatus.runState" -o tsv 2>$null
+            Write-Host "  run state: $runState"
+          } while ((Get-Date) -lt $deadline -and -not [string]::IsNullOrWhiteSpace($runState) -and $terminalStates -notcontains $runState)
+
+          if (-not [string]::IsNullOrWhiteSpace($runState) -and $terminalStates -notcontains $runState) {
+            throw "Build of '$templateName' did not reach a terminal state within 15 minutes (last state: '$runState')."
+          }
+        }
+
+        Write-Host "Existing image template '$templateName' found. Deleting..."
+        az image builder delete --resource-group $resourceGroup --name $templateName
+        if ($LASTEXITCODE -ne 0) { throw "Failed to delete image template '$templateName'." }
+        Write-Host "Image template deleted successfully."
+  # Pin the base image to the newest platform image released before the first day of the
+  # previous month (UTC). That base is older than the newest cumulative update, so the
+  # WindowsUpdate customizer installs a cumulative update after the Japanese language
+  # components and services them (issue #28).
+  - task: AzureCLI@2
+    displayName: 'Build Windows Server 2019 gen2 Image Template'
+    inputs:
+      azureSubscription: 'AzureDevOpsEvalations'
+      scriptType: pscore
+      scriptLocation: 'inlineScript'
+      inlineScript: |
+        $ErrorActionPreference = 'Stop'
+        $resourceGroup = 'communitypublic'
+
+        $selected = & "$(build.SourcesDirectory)/.azurepipelines/scripts/Get-SourceImageVersion.ps1" -ResourceGroup $resourceGroup -Sku 2019-datacenter-gensecond
+
+        az deployment group create --resource-group $resourceGroup --template-file $(build.SourcesDirectory)/images/windows2019image_gen2.bicep --parameters aibName=aib-communityimagecreator gallaryImageName=imgwindows2019jpgen2 imageTemplateName=itws2019jpgen2east AzureComputingGallery=sig_windows_jajp sourceImageVersion=$selected
+        if ($LASTEXITCODE -ne 0) { throw "Failed to deploy the Windows Server 2019 gen2 image template." }
+  - task: AzureCLI@2
+    condition: succeeded()
+    displayName: 'create Azure Windows Server 2019 gen2 Image'
+    inputs:
+      azureSubscription: 'AzureDevOpsEvalations'
+      scriptType: 'pscore'
+      scriptLocation: 'inlineScript'
+      inlineScript: |
+        az image builder run --resource-group communitypublic --name itws2019jpgen2east --no-wait
